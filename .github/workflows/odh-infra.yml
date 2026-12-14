@@ -8,9 +8,13 @@ on:
     paths:
       - ".github/workflows/odh-infra.yml"
       - "odh/scripts/**"
-      - "e2e/support/gateway-common.sh"
-      - "e2e/rust/tests/odh/tier_plan.py"
-      - "e2e/rust/tests/odh/tiers.toml"
+      - "e2e/support/**"
+      - "tests/suites/conformance/**"
+      - "tests/suites/features/**"
+      - "tests/suites/odh/**"
+      - "tests/testkit/**"
+      - "tests/support/**"
+      - "deploy/docker/Dockerfile.konflux.e2e-odh"
       - "deploy/helm/openshell/**"
       - "tasks/test-odh.toml"
       - "mise.toml"
@@ -20,9 +24,13 @@ on:
     paths:
       - ".github/workflows/odh-infra.yml"
       - "odh/scripts/**"
-      - "e2e/support/gateway-common.sh"
-      - "e2e/rust/tests/odh/tier_plan.py"
-      - "e2e/rust/tests/odh/tiers.toml"
+      - "e2e/support/**"
+      - "tests/suites/conformance/**"
+      - "tests/suites/features/**"
+      - "tests/suites/odh/**"
+      - "tests/testkit/**"
+      - "tests/support/**"
+      - "deploy/docker/Dockerfile.konflux.e2e-odh"
       - "deploy/helm/openshell/**"
       - "tasks/test-odh.toml"
       - "mise.toml"
@@ -64,3 +72,34 @@ jobs:
 
       - name: Test discovery and deployment without a cluster
         run: mise run --skip-tools test:odh-infra
+
+  rust-selections:
+    name: ODH Rust gate selections
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MISE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@e6a8b3978addb5a52f2b4cd9d91eafa7f0ab959d # v4.2.0
+        with:
+          install: false
+          experimental: true
+
+      - name: Install selection tools
+        run: mise install --locked python github:nextest-rs/nextest
+
+      - name: Check Rust phase runner contracts
+        run: mise exec python -- bash odh/scripts/tests/test-tier-plan.sh
+
+      - name: List all five Rust phases
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          for tier in smoke tier1 tier2 tier3; do
+            mise exec python github:nextest-rs/nextest -- odh/scripts/run-odh-test-tier.sh --list "$tier" shared
+          done
+          mise exec python github:nextest-rs/nextest -- odh/scripts/run-odh-test-tier.sh --list tier2 managed

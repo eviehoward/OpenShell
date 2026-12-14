@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import os
 import sys
@@ -20,7 +21,7 @@ def missing_report_case(path: Path, reason: str) -> ET.Element:
     return case
 
 
-def merge(paths: list[Path], results_dir: Path) -> Path:
+def merge(paths: list[Path], xml_path: Path) -> Path:
     if not paths:
         raise ValueError("at least one phase report is required")
     cases: list[ET.Element] = []
@@ -70,9 +71,8 @@ def merge(paths: list[Path], results_dir: Path) -> Path:
     combined.extend(cases)
     ET.indent(root, space="    ")
     xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-    results_dir.mkdir(parents=True, exist_ok=True)
-    xml_path = results_dir / "agent-ops_xunit.xml"
-    fd, temporary = tempfile.mkstemp(prefix=f".{xml_path.name}.", dir=results_dir)
+    xml_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{xml_path.name}.", dir=xml_path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(xml_bytes)
@@ -85,23 +85,22 @@ def merge(paths: list[Path], results_dir: Path) -> Path:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 3:
-        print(
-            "Usage: merge-e2e-odh-reports.py <tier> <phase-report.xml>...",
-            file=sys.stderr,
-        )
-        return 2
-    tier = argv[1]
-    if not tier.replace("-", "").replace("_", "").isalnum():
-        print(f"invalid tier name: {tier!r}", file=sys.stderr)
-        return 2
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("tier")
+    parser.add_argument("reports", nargs="+", type=Path)
+    args = parser.parse_args(argv[1:])
+    if not args.tier.replace("-", "").replace("_", "").isalnum():
+        parser.error(f"invalid tier name: {args.tier!r}")
     results_dir = Path(
         os.environ.get(
             "OPENSHELL_E2E_RESULTS_DIR", Path(__file__).resolve().parents[2] / "results"
         )
     )
     try:
-        xml_path = merge([Path(arg) for arg in argv[2:]], results_dir)
+        xml_path = merge(
+            args.reports, args.output or results_dir / "agent-ops_xunit.xml"
+        )
     except (OSError, ET.ParseError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

@@ -12,13 +12,13 @@ import tomllib
 from pathlib import Path
 
 PLAN_FILE = Path(__file__).with_name("tiers.toml")
-REPO_ROOT = PLAN_FILE.parents[4]
-GLOBAL_EXCLUSIONS_KEY = "global_test_exclusions"
+REPO_ROOT = PLAN_FILE.parents[2]
 _BINARY = re.compile(r"[A-Za-z0-9_-]+\Z")
 _FILTER = re.compile(r"[A-Za-z0-9_:]+\Z")
 # The runners a phase may execute, in order. "nextest" runs the Rust test
 # selection; "python" runs the upstream Python gateway E2E suite.
 _RUNNERS = frozenset({"nextest", "python"})
+_UPSTREAM_SUITES = ("conformance", "features")
 
 
 def _validate_mode(mode_name: str, mode: dict) -> dict:
@@ -34,7 +34,11 @@ def _validate_mode(mode_name: str, mode: dict) -> dict:
         if not isinstance(overlay, str):
             raise ValueError(f"mode {mode_name!r} overlay path must be a string")
         candidate = (REPO_ROOT / overlay).resolve()
-        if Path(overlay).is_absolute() or not candidate.is_relative_to(REPO_ROOT) or not candidate.is_file():
+        if (
+            Path(overlay).is_absolute()
+            or not candidate.is_relative_to(REPO_ROOT)
+            or not candidate.is_file()
+        ):
             raise ValueError(f"unsafe or missing Helm overlay path: {overlay!r}")
     return {**mode, "helm_values": overlays}
 
@@ -45,29 +49,15 @@ def load_plan(tier: str, plan_path: Path = PLAN_FILE) -> dict:
     with plan_path.open("rb") as stream:
         raw = tomllib.load(stream)
     modes = raw.get("modes", {})
-    global_exclusions = raw.get(GLOBAL_EXCLUSIONS_KEY, {})
-    tiers = {
-        key: value
-        for key, value in raw.items()
-        if key not in {"modes", GLOBAL_EXCLUSIONS_KEY}
-    }
-    if not isinstance(modes, dict) or not isinstance(tiers, dict):
-        raise ValueError("tier plan must define mode and tier tables")
-    if not isinstance(global_exclusions, dict) or any(
-        not isinstance(binary, str) or not _BINARY.fullmatch(binary)
-        for binary in global_exclusions
-    ):
-        raise ValueError("global_test_exclusions must map valid binary names to test arrays")
-    for tests in global_exclusions.values():
-        if not isinstance(tests, list) or any(
-            not isinstance(test, str) or not _FILTER.fullmatch(test)
-            for test in tests
-        ):
-            raise ValueError("global_test_exclusions must map valid binary names to test arrays")
+    tiers = {key: value for key, value in raw.items() if key != "modes"}
+    if not isinstance(modes, dict):
+        raise ValueError("tier plan must define mode tables")
     for mode_name, mode in modes.items():
         _validate_mode(mode_name, mode)
     if tier not in tiers:
-        raise ValueError(f"unknown tier {tier!r}; available: {', '.join(sorted(tiers))}")
+        raise ValueError(
+            f"unknown tier {tier!r}; available: {', '.join(sorted(tiers))}"
+        )
     entry = tiers[tier]
     if not isinstance(entry, dict):
         raise ValueError(f"tier {tier!r} must be a table")
@@ -92,10 +82,17 @@ def load_plan(tier: str, plan_path: Path = PLAN_FILE) -> dict:
         if not isinstance(mode_name, str) or mode_name not in modes:
             raise ValueError(f"unknown mode {mode_name!r} in tier {tier!r}")
         runners = phase.get("runners", ["nextest"])
-        if not isinstance(runners, list) or not runners or any(
-            not isinstance(runner, str) or runner not in _RUNNERS for runner in runners
+        if (
+            not isinstance(runners, list)
+            or not runners
+            or any(
+                not isinstance(runner, str) or runner not in _RUNNERS
+                for runner in runners
+            )
         ):
-            raise ValueError(f"invalid runner in phase {name!r}; known: {', '.join(sorted(_RUNNERS))}")
+            raise ValueError(
+                f"invalid runner in phase {name!r}; known: {', '.join(sorted(_RUNNERS))}"
+            )
         if len(set(runners)) != len(runners):
             raise ValueError(f"duplicate runner in phase {name!r}")
         for runner in runners:
@@ -105,19 +102,25 @@ def load_plan(tier: str, plan_path: Path = PLAN_FILE) -> dict:
                     f"duplicate derived report path for phase {name!r}: {report_path!r}"
                 )
             report_paths.add(report_path)
-        binaries = phase.get("upstream_tests", [])
-        exclusions = phase.get("upstream_test_exclusions", {})
-        if not isinstance(binaries, list) or any(not isinstance(b, str) or not _BINARY.fullmatch(b) for b in binaries):
-            raise ValueError(f"invalid upstream test binary in phase {name!r}")
-        if not isinstance(exclusions, dict) or any(not isinstance(binary, str) or not _BINARY.fullmatch(binary) for binary in exclusions):
-            raise ValueError(f"invalid excluded test binary in phase {name!r}")
-        if set(exclusions) - set(binaries):
-            raise ValueError(f"exclusions reference unselected binaries in phase {name!r}")
-        for tests in exclusions.values():
-            if not isinstance(tests, list) or any(not isinstance(t, str) or not _FILTER.fullmatch(t) for t in tests):
-                raise ValueError(f"invalid upstream test exclusion in phase {name!r}")
+        upstream = {}
+        for suite in _UPSTREAM_SUITES:
+            key = f"{suite}_tests"
+            tests = phase.get(key, [])
+            if not isinstance(tests, list) or any(
+                not isinstance(test, str)
+                or not re.fullmatch(r"[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*", test)
+                for test in tests
+            ):
+                raise ValueError(f"invalid {suite} test name in phase {name!r}")
+            if len(set(tests)) != len(tests):
+                raise ValueError(f"duplicate {suite} test in phase {name!r}")
+            upstream[key] = tests
+        if {"upstream_tests", "upstream_test_exclusions"} & phase.keys():
+            raise ValueError(f"legacy upstream selector in phase {name!r}")
         odh_filter = phase.get("odh_filter", "")
-        if not isinstance(odh_filter, str) or (odh_filter and not _FILTER.fullmatch(odh_filter)):
+        if not isinstance(odh_filter, str) or (
+            odh_filter and not _FILTER.fullmatch(odh_filter)
+        ):
             raise ValueError(f"invalid ODH test filter in phase {name!r}")
         excluded_odh_filters = phase.get("excluded_odh_filters", [])
         if not isinstance(excluded_odh_filters, list) or any(
@@ -125,25 +128,36 @@ def load_plan(tier: str, plan_path: Path = PLAN_FILE) -> dict:
             for prefix in excluded_odh_filters
         ):
             raise ValueError(f"invalid excluded ODH test filter in phase {name!r}")
-        if "include_image_provenance" in phase and not isinstance(phase["include_image_provenance"], bool):
-            raise ValueError(f"phase {name!r} include_image_provenance must be a boolean")
-        has_nextest_selection = (
-            binaries
-            or exclusions
+        if "include_image_provenance" in phase and not isinstance(
+            phase["include_image_provenance"], bool
+        ):
+            raise ValueError(
+                f"phase {name!r} include_image_provenance must be a boolean"
+            )
+        if "nextest" not in runners and (
+            any(upstream.values())
             or odh_filter
             or excluded_odh_filters
             or phase.get("include_image_provenance", False)
-        )
-        if "nextest" not in runners and has_nextest_selection:
+        ):
             raise ValueError(
                 f"phase {name!r} declares a nextest selection but runners omit nextest"
             )
-        if "nextest" in runners and not binaries and not odh_filter and not phase.get("include_image_provenance"):
+        phase = {
+            **phase,
+            "name": name,
+            "mode": mode_name,
+            "runners": runners,
+            **upstream,
+            "odh_filter": odh_filter,
+            "include_image_provenance": phase.get(
+                "include_image_provenance",
+                "nextest" in runners and mode_name == "shared",
+            ),
+        }
+        if "nextest" in runners and not nextest_filters(phase):
             raise ValueError(f"phase {name!r} selects no tests")
-        resolved.append({**phase, "name": name, "mode": mode_name, "runners": runners, "upstream_tests": binaries,
-                         "upstream_test_exclusions": exclusions, "odh_filter": odh_filter,
-                         "global_test_exclusions": global_exclusions,
-                         "include_image_provenance": phase.get("include_image_provenance", mode_name == "shared")})
+        resolved.append(phase)
     return {"tier": tier, "phases": resolved, "modes": modes}
 
 
@@ -162,52 +176,55 @@ def load_mode(mode_name: str, plan_path: Path = PLAN_FILE) -> dict:
     if not isinstance(modes, dict):
         raise ValueError("tier plan must define a modes table")
     if mode_name not in modes:
-        raise ValueError(f"unknown mode {mode_name!r}; available: {', '.join(sorted(modes))}")
+        raise ValueError(
+            f"unknown mode {mode_name!r}; available: {', '.join(sorted(modes))}"
+        )
     return _validate_mode(mode_name, modes[mode_name])
 
 
-def nextest_filter(phase: dict) -> str:
-    if "nextest" not in phase.get("runners", ["nextest"]):
-        raise ValueError(f"phase {phase['name']!r} runs no nextest selection")
-    terms = []
+def nextest_filters(phase: dict) -> dict[str, str]:
+    """Build a separate filter for each Cargo workspace."""
+    filters = {}
+    prefixes = []
     odh_filter = phase["odh_filter"]
     if odh_filter:
-        terms.append(f"(binary(=odh) & test(~{odh_filter}))")
-    for binary in phase["upstream_tests"]:
-        selection = f"binary(={binary})"
-        for test in phase["upstream_test_exclusions"].get(binary, []):
-            selection = f"({selection} - test(={test}))"
-        terms.append(selection)
+        prefixes.append(odh_filter)
     provenance = "smoke::image_provenance::"
-    covered = bool(odh_filter) and provenance.startswith(odh_filter)
-    if phase.get("include_image_provenance") and not covered:
-        terms.append(f"(binary(=odh) & test(~{provenance}))")
-    if not terms:
-        raise ValueError(f"phase {phase['name']!r} selects no tests")
-    selection = " | ".join(terms)
-    global_exclusions = phase.get("global_test_exclusions", {})
-    excluded_terms = [
-        f"(binary(={binary}) & test(={test}))"
-        for binary, tests in global_exclusions.items()
-        for test in tests
-    ]
-    excluded_terms.extend(
-        f"(binary(=odh) & test(/^{re.escape(prefix)}/))"
-        for prefix in phase.get("excluded_odh_filters", [])
-    )
-    excluded = " | ".join(excluded_terms)
-    return f"({selection}) - ({excluded})" if excluded else selection
+    if phase["include_image_provenance"] and (
+        not odh_filter or not provenance.startswith(odh_filter)
+    ):
+        prefixes.append(provenance)
+    if prefixes:
+        selection = " | ".join(f"test(/^{re.escape(prefix)}/)" for prefix in prefixes)
+        excluded = " | ".join(
+            f"test(/^{re.escape(prefix)}/)"
+            for prefix in phase.get("excluded_odh_filters", [])
+        )
+        filters["odh"] = f"({selection}) - ({excluded})" if excluded else selection
+    for suite in _UPSTREAM_SUITES:
+        if tests := phase[f"{suite}_tests"]:
+            filters[suite] = " | ".join(f"test(={test})" for test in tests)
+    return filters
 
 
 if __name__ == "__main__":
     try:
         if sys.argv[1] == "--mode":
-            print(json.dumps(load_mode(sys.argv[2], Path(sys.argv[3]) if len(sys.argv) > 3 else PLAN_FILE)))
+            print(
+                json.dumps(
+                    load_mode(
+                        sys.argv[2],
+                        Path(sys.argv[3]) if len(sys.argv) > 3 else PLAN_FILE,
+                    )
+                )
+            )
             raise SystemExit(0)
-        plan = load_plan(sys.argv[1], Path(sys.argv[2]) if len(sys.argv) > 2 else PLAN_FILE)
+        plan = load_plan(
+            sys.argv[1], Path(sys.argv[2]) if len(sys.argv) > 2 else PLAN_FILE
+        )
         if len(sys.argv) > 3:
             phase = resolve_phase(plan, sys.argv[3])
-            print(json.dumps({"phase": phase, "filter": nextest_filter(phase)}))
+            print(json.dumps({"phase": phase, "filters": nextest_filters(phase)}))
         else:
             print(json.dumps(plan))
     except (ValueError, OSError, tomllib.TOMLDecodeError) as exc:

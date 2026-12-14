@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # opendatahub-io fork: downstream-only ODH/RHOAI e2e tasks.
-# Fork-only file — see e2e/rust/tests/odh/README.md.
+# Fork-only file — see odh/e2e-tests.md.
 #
 # Normal runs require oc authenticated to an OpenShift cluster with ODH/RHOAI
 # installed and ALLOWED_IMAGE_REGISTRY_PREFIXES for the image provenance test.
 # Runtime images default to the installed operator CSV; explicit image env vars
 # override discovery. Bare repository overrides require IMAGE_TAG (or Git
-# metadata). See e2e/rust/tests/odh/README.md for no-deploy limits.
+# metadata). See odh/e2e-tests.md for no-deploy limits.
 
 ["test:odh-infra"]
 description = "Test ODH e2e image discovery and deployment contracts without a cluster"

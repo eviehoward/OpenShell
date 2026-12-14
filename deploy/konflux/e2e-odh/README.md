@@ -1,11 +1,12 @@
 # ODH E2E Image Build
 
 The ODH Konflux e2e image is a separate test artifact. Its
-multi-stage UBI9 build compiles the CLI and a nextest archive from two
+multi-stage UBI9 build compiles the CLI and three nextest archives from four
 independent Cargo lockfiles on the Red Hat rust-builder image, with crates,
 RPMs, and cluster tools prefetched by Hermeto for a network-isolated build. The runtime image carries the compiled
-archive, Cargo and nextest executables, cluster tools, the SSH client needed
-by sandbox lifecycle tests, and Git for repository workloads.
+archives, Cargo and nextest executables, cluster tools, the SSH client needed
+by sandbox lifecycle tests, and Git for repository workloads. The feature
+archive contains the `connect-ssh-supervision` package.
 
 At runtime, the image entrypoint reads the fork-local tier plan, deploys each
 phase's gateway mode through the shared Quay deployment script, runs the
@@ -27,15 +28,14 @@ directory with mode `0600` files. The runtime image owns its home and workspace
 as UID/GID `1001:1001`, matching the Shift-Left pipeline's
 `podman run --userns=keep-id --user 1001:1001`.
 
-Each deployed invocation has a DNS-safe run ID. During the temporary upstream
-managed-test compatibility period, the default namespace and Helm release are
-both `openshell`; the gateway registration and Route host remain run-scoped.
+Each deployed invocation has a DNS-safe run ID. The default namespace and Helm
+release are both `openshell`. The gateway registration and Route host are run-scoped.
 Do not run ODH E2E invocations concurrently against the same cluster. Explicit
 resource-name overrides remain exact. The entrypoint pins phase CLI commands to
 that invocation's gateway and exports the run identity for follow-up test modes.
 
 Gateway modes and tier phases are data in
-`e2e/rust/tests/odh/tiers.toml`. Mode overlays are validated repository paths,
+`odh/scripts/tiers.toml`. Mode overlays are validated repository paths,
 and the deploy script checks the deployed Helm values before the tests start.
 Image repository, tag, and digest overrides can vary between local and image
 runs; phase selection and gateway configuration come from the shared plan.
@@ -47,7 +47,7 @@ transient query failures up to three attempts and stops before deployment
 if a query still fails. Discovered images must come from the expected registry
 (`registry.redhat.io/rhoai/` for RHOAI, `quay.io/opendatahub/` for ODH) and
 match `^[a-z0-9._/-]+@sha256:[0-9a-f]{64}$`. Per-image environment overrides
-take precedence. See [runtime image selection](../../../e2e/rust/tests/odh/README.md#runtime-image-selection)
+take precedence. See [runtime image selection](../../../odh/e2e-tests.md#runtime-image-selection)
 for selection rules, permissions, and fallback behavior.
 
 The image also carries a fully prefetched Python 3.11 test environment. The
@@ -58,8 +58,9 @@ Python SDK itself comes from the locked `odh/requirements.txt` (the published
 protobuf bindings.
 
 Konflux onboarding must use the `linux-m2xlarge/*` builders and retain the
-three Hermeto prefetch inputs: Cargo at `.` and `e2e/rust`, plus the locked
-Python dependencies at `odh`:
+Cargo prefetch inputs at `.`, `tests/suites/odh`, and
+`tests/suites/conformance`, and `tests/suites/features`. It also needs the RPM
+and generic lockfiles and the locked Python dependencies at `odh`:
 
 ```json
 {
