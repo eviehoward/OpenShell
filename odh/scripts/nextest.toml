@@ -11,9 +11,9 @@ final-status-level = "fail"
 failure-output = "immediate-final"
 slow-timeout = { period = "60s", terminate-after = 5 }
 
-# Relative to the profile store dir (`e2e/rust/target/nextest/e2e-odh/`).
+# Replaced with an absolute suite report path by run-odh-test-tier.sh.
 [profile.e2e-odh.junit]
-path = "../../../../../results/e2e-odh.xml"
+path = "e2e-odh.xml"
 
 # serial_test's in-process locks do not span nextest's test processes.
 # Match names so this config also works without these test binaries.
@@ -25,8 +25,9 @@ test-group = "@tool:odh:gateway-lifecycle"
 slow-timeout = { period = "60s", terminate-after = 15 }
 
 [[profile.e2e-odh.overrides]]
-filter = """
-test(=on_failure_policy_replaces_runtime_and_preserves_workspace)
-| test(~tier1::selinux::)
-"""
+filter = "test(/^tier1::selinux::/)"
+test-group = "@tool:odh:gateway-lifecycle"
+
+[[profile.e2e-odh.overrides]]
+filter = "test(=lifecycle::on_failure_policy_restarts_main_and_keeps_workspace)"
 test-group = "@tool:odh:gateway-lifecycle"

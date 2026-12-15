@@ -10,8 +10,6 @@ on:
     paths:
       - odh/scripts/**
       - e2e/support/gateway-common.sh
-      - e2e/rust/tests/odh/tier_plan.py
-      - e2e/rust/tests/odh/tiers.toml
       - deploy/helm/openshell/ci/values-openshift-e2e.yaml
       - odh/values-openshift-e2e.yaml
       - deploy/docker/Dockerfile.konflux.e2e-odh

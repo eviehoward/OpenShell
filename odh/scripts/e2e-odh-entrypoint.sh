@@ -188,10 +188,10 @@ discover_e2e_images() {
 	printf '%s' "${resolved}"
 }
 
-PLAN_RESOLVER="${ROOT}/e2e/rust/tests/odh/tier_plan.py"
-TIERS_FILE="${ROOT}/e2e/rust/tests/odh/tiers.toml"
+PLAN_RESOLVER="${ROOT}/odh/scripts/tier_plan.py"
+TIERS_FILE="${ROOT}/odh/scripts/tiers.toml"
 DEPLOY_SCRIPT="${OPENSHELL_E2E_DEPLOY_SCRIPT:-${SCRIPT_DIR}/openshell-deploy-from-quay.sh}"
-TEST_SCRIPT="${OPENSHELL_E2E_PHASE_RUNNER:-${ROOT}/e2e/rust/tests/odh/run-odh-test-tier.sh}"
+TEST_SCRIPT="${OPENSHELL_E2E_PHASE_RUNNER:-${ROOT}/odh/scripts/run-odh-test-tier.sh}"
 MERGE_SCRIPT="${OPENSHELL_E2E_REPORT_MERGER:-${SCRIPT_DIR}/merge-e2e-odh-reports.py}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 TIER="${1:-}"
@@ -227,8 +227,6 @@ if [[ "${deploy_enabled}" != 0 ]]; then
 		exit 2
 	fi
 	export OPENSHELL_E2E_RUN_ID
-	# Temporary compatibility with upstream managed-workspace tests, which
-	# currently assume the gateway namespace, release, and ID are all openshell.
 	NAMESPACE="${NAMESPACE:-openshell}"
 	RELEASE="${RELEASE:-openshell}"
 	GATEWAY_NAME="${GATEWAY_NAME:-openshift-${OPENSHELL_E2E_RUN_ID}}"

@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[modes.shared]
+expected_helm_values = { gatewayConfig = { "openshell.gateway.auth" = { allow_unauthenticated_users = false }, "openshell.drivers.kubernetes" = { workspace_mode = "shared", image_pull_policy = "IfNotPresent", sandbox_runtime_image_pull_policy = "IfNotPresent", supervisor_image_pull_policy = "IfNotPresent" } } }
+
+[modes.managed]
+helm_values = ["deploy/helm/openshell/ci/values-workspace-managed.yaml"]
+expected_helm_values = { gatewayConfig = { "openshell.gateway.auth" = { allow_unauthenticated_users = false }, "openshell.drivers.kubernetes" = { workspace_mode = "managed", image_pull_policy = "IfNotPresent", sandbox_runtime_image_pull_policy = "IfNotPresent", supervisor_image_pull_policy = "IfNotPresent" } } }
+
+[smoke]
+description = "Component-level critical tests (5 min target)"
+odh_filter = "smoke::"
+
+[tier1]
+description = "High-priority tests excluding Smoke (15 min target)"
+odh_filter = "tier1::"
+conformance_tests = [
+  "attach::attach_main_exit_255_is_not_retried_as_transport_failure",
+  "attach::attach_reconnect_replays_history_for_the_same_main_process",
+  "cli::cli_attached_create_streams_main_and_reports_exit",
+  "cli::cli_no_keep_removes_sandbox_after_main_exit",
+  "exec_cli::cli_exec_large_output_is_complete",
+  "exec_cli::cli_exec_piped_stdin_crosses_grpc_message_limit",
+  "filesystem_policy::hard_requirement_accepts_added_device_paths",
+  "filesystem_policy::replaced_policy_path_rejects_next_launch",
+  "lifecycle::canonical_main_environment",
+  "lifecycle::detached_no_keep_sandbox_is_removed_after_main_exits",
+  "lifecycle::exec_outlives_startup_recovery_deadline",
+  "lifecycle::main_exit_after_ready_sets_final_phase",
+  "lifecycle::main_exit_during_provisioning_is_workload_result",
+  "lifecycle::on_failure_policy_restarts_main_and_keeps_workspace",
+  "lifecycle::restart_stopped_sandbox",
+  "lifecycle::stopped_sandbox_can_be_deleted",
+  "persistent_workspace::persistent_workspace_survives_stop_start",
+]
+features_tests = [
+  "connect_recovers_its_ssh_transport",
+  "connect_forwards_pid_targeted_termination_and_reaps_ssh",
+]
+
+[tier2]
+description = "Medium/low priority positive tests"
+odh_filter = "tier2::"
+excluded_odh_filters = ["tier2::managed_identity::"]
+conformance_tests = [
+  "workspaces::workspace_full_crud_lifecycle",
+  "workspaces::workspace_terminating_rejects_creates",
+]
+# Shift-Left only runs the four gates, so the Python lane shares this deployment.
+runners = ["nextest", "python"]
+
+[tier2.managed]
+# Add the upstream managed namespace and invalid-name selections after the
+# downstream sync that includes them. See the cutover gaps in odh/e2e-tests.md.
+description = "Managed-workspace lifecycle tests"
+odh_filter = "tier2::managed_identity::"
+
+[tier3]
+description = "Negative and destructive tests"
+# The ODH tier has no dedicated cases yet. Keep shared image provenance.
+include_image_provenance = true
+
+[python]
+description = "Supported upstream Python gateway E2E on OpenShift"
+runners = ["python"]

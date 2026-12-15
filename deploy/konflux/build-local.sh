@@ -38,23 +38,19 @@ PLATFORM="${PLATFORM:-${DEFAULT_PLATFORM}}"
 
 CLEANUP_PATHS=()
 RESTORE_FILES=()
+ODH_SUITE_CONFIGS=()
 CONFIG_BACKUP_DIR="$(mktemp -d)"
 cp -p "${REPO_ROOT}/.cargo/config.toml" "${CONFIG_BACKUP_DIR}/root-config.toml"
-if [[ -f "${REPO_ROOT}/e2e/rust/.cargo/config.toml" ]]; then
-    cp -p "${REPO_ROOT}/e2e/rust/.cargo/config.toml" "${CONFIG_BACKUP_DIR}/e2e-config.toml"
-fi
 cleanup() {
-    local i
+    local i config
     for ((i = 0; i < ${#RESTORE_FILES[@]}; i += 2)); do
         cp -p "${RESTORE_FILES[i]}" "${RESTORE_FILES[i+1]}"
     done
     cp -p "${CONFIG_BACKUP_DIR}/root-config.toml" "${REPO_ROOT}/.cargo/config.toml"
-    if [[ -f "${CONFIG_BACKUP_DIR}/e2e-config.toml" ]]; then
-        cp -p "${CONFIG_BACKUP_DIR}/e2e-config.toml" "${REPO_ROOT}/e2e/rust/.cargo/config.toml"
-    else
-        rm -f "${REPO_ROOT}/e2e/rust/.cargo/config.toml"
-        rmdir "${REPO_ROOT}/e2e/rust/.cargo" 2>/dev/null || true
-    fi
+    for config in "${ODH_SUITE_CONFIGS[@]}"; do
+        rm -f "${config}"
+        rmdir "$(dirname "${config}")" 2>/dev/null || true
+    done
     rm -rf "${REPO_ROOT}/deploy/konflux/cargo-auditable/.cargo"
     for p in "${CLEANUP_PATHS[@]}"; do
         rm -rf "$p"
@@ -65,7 +61,7 @@ trap cleanup EXIT
 
 build_image() {
     local component="$1"
-    local dockerfile konfig_dir output_dir repos_dir prefetch_input image_name
+    local dockerfile konfig_dir output_dir repos_dir prefetch_input image_name suite config
     image_name="openshell-${component}-konflux"
 
     prefetch_input=""
@@ -98,9 +94,21 @@ build_image() {
             image_name="odh-openshell-e2e"
             dockerfile="deploy/docker/Dockerfile.konflux.e2e-odh"
             konfig_dir="deploy/konflux/e2e-odh"
+            # Hermeto may inject a Cargo config next to each suite lockfile.
+            for suite in odh conformance features; do
+                config="${REPO_ROOT}/tests/suites/${suite}/.cargo/config.toml"
+                if [[ -f "${config}" ]]; then
+                    cp -p "${config}" "${CONFIG_BACKUP_DIR}/${suite}-config.toml"
+                    RESTORE_FILES+=("${CONFIG_BACKUP_DIR}/${suite}-config.toml" "${config}")
+                else
+                    ODH_SUITE_CONFIGS+=("${config}")
+                fi
+            done
             prefetch_input="[
             {\"path\": \".\", \"type\": \"cargo\"},
-            {\"path\": \"e2e/rust\", \"type\": \"cargo\"},
+            {\"path\": \"tests/suites/odh\", \"type\": \"cargo\"},
+            {\"path\": \"tests/suites/conformance\", \"type\": \"cargo\"},
+            {\"path\": \"tests/suites/features\", \"type\": \"cargo\"},
             {\"path\": \"odh\", \"type\": \"pip\", \"requirements_files\": [\"requirements.txt\"], \"binary\": {\"packages\": \":all:\", \"arch\": \"x86_64,aarch64\", \"os\": \"linux\", \"py_version\": 311, \"py_impl\": \"cp\"}},
             {\"path\": \"${konfig_dir}\", \"type\": \"rpm\"},
             {\"path\": \"${konfig_dir}\", \"type\": \"generic\", \"lockfile\": \"generic-fetcher.yaml\"}
@@ -222,12 +230,9 @@ build_image() {
         PLATFORM="${PLATFORM}" bash "${REPO_ROOT}/deploy/konflux/openclaw/smoke-test.sh" "openshell-${component}-konflux"
     elif [[ "${component}" == "e2e-odh" ]]; then
         podman run --rm --platform "${PLATFORM}" --entrypoint openshell "${image_name}" --version
-        podman run --rm --platform "${PLATFORM}" --entrypoint cargo-nextest "${image_name}" \
-            nextest list --archive-file /opt/openshell/e2e-odh.tar.zst \
-            --workspace-remap /home/odh/openshell-e2e-odh/e2e/rust \
-            --config-file /home/odh/openshell-e2e-odh/.config/nextest.toml \
-            --tool-config-file odh:/home/odh/openshell-e2e-odh/e2e/rust/tests/odh/nextest.toml \
-            --profile e2e-odh --message-format json > /dev/null
+        podman run --rm --platform "${PLATFORM}" \
+            --entrypoint /home/odh/openshell-e2e-odh/odh/scripts/run-odh-test-tier.sh \
+            "${image_name}" --list tier2 managed
     else
         podman run --rm --platform "${PLATFORM}" "openshell-${component}-konflux" --help 2>&1 | sed -n 1,3p
     fi
